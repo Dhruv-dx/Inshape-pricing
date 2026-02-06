@@ -12,6 +12,7 @@ Date: 2025
 import os
 import re
 from typing import List, Dict
+from datetime import datetime
 
 
 class ClubFileSplitter:
@@ -21,7 +22,9 @@ class ClubFileSplitter:
     
     def __init__(self):
         self.club_sections = []
-        self.output_directory = "club_files"
+        # Generate output directory name with current date
+        current_date = datetime.now().strftime('%d-%m-%y')
+        self.output_directory = f"club_files_{current_date}"
     
     def clean_filename(self, club_name: str) -> str:
         """
@@ -130,10 +133,16 @@ class ClubFileSplitter:
         
         return saved_count
     
-    def process_file(self, input_file: str = "inshape_pricing_formatted.txt"):
+    def process_file(self, input_file: str = None):
         """
         Main method to process the formatted file and create separate club files.
+        If input_file is not provided, uses current date to construct filename.
         """
+        if input_file is None:
+            # Generate filename with current date
+            current_date = datetime.now().strftime('%d-%m-%y')
+            input_file = f"inshape_pricing_formatted_{current_date}.txt"
+        
         print(f"Processing file: {input_file}")
         print("=" * 50)
         
@@ -177,8 +186,8 @@ def main():
     # Initialize the splitter
     splitter = ClubFileSplitter()
     
-    # Process the formatted file
-    splitter.process_file("inshape_pricing_formatted.txt")
+    # Process the formatted file (will use current date if not specified)
+    splitter.process_file()
 
 
 if __name__ == "__main__":

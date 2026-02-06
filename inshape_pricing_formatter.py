@@ -13,6 +13,7 @@ import csv
 import sys
 from typing import Dict, List, Set
 from collections import defaultdict, OrderedDict
+from datetime import datetime
 
 
 class InShapePricingFormatter:
@@ -31,9 +32,13 @@ class InShapePricingFormatter:
         # Special programs columns (0-based indexing)
         self.programs = {
             "SILVER SNEAKERS": 25,
-            "ASH": 26,
-            "OPTUM RENEW": 28,
-            "Peer Fit": 30
+            "ASH": 26,  # Legacy - kept for backward compatibility
+            "ASH - Standard": 26,
+            "ASH - Premium": 27,
+            "OPTUM RENEW": 31,  # OPTUM Renew - NFC
+            "Optum - Classic Core": 29,
+            "Optum - Premium Elite": 30,
+            "Peer Fit": 32
         }
         
         # Fee type mappings for pricing details
@@ -82,12 +87,13 @@ class InShapePricingFormatter:
         
         return sorted(network_clubs)
     
-    def get_program_availability(self, rows: List[List[str]]) -> Dict[str, str]:
-        """Extract program availability information from all rows for a club."""
+    def get_program_availability(self, rows: List[List[str]], available_programs: Dict[str, int]) -> Dict[str, str]:
+        """Extract program availability information from all rows for a club.
+        Only checks programs that exist in the CSV."""
         availability = {}
         
-        # Check all rows for program availability (look for any row with pricing data)
-        for program, col_idx in self.programs.items():
+        # Only check programs that exist in the CSV
+        for program, col_idx in available_programs.items():
             availability[program] = "not available"
             
             for row in rows:
@@ -100,15 +106,67 @@ class InShapePricingFormatter:
                         
         return availability
     
+    def detect_availability_columns(self, headers: List[str]) -> Dict[str, int]:
+        """Detect which availability/program columns exist in the CSV header.
+        Only matches exact program names to avoid false positives."""
+        detected_programs = {}
+        
+        # Map of program names to their exact header patterns
+        # These must match exactly or be the main part of the column name
+        program_exact_matches = {
+            "SILVER SNEAKERS": ["silver sneakers"],
+            "ASH - Standard": ["ash - standard", "ash standard"],
+            "ASH - Premium": ["ash - premium", "ash premium"],
+            "Optum - Classic Core": ["optum - classic core", "optum classic core"],
+            "Optum - Premium Elite": ["optum - premium elite", "optum premium elite"],
+            "OPTUM RENEW": ["optum renew", "optum renew - nfc"],
+            "Peer Fit": ["peer fit", "peerfit"]
+        }
+        
+        # Check each header column for exact program name matches
+        for idx, header in enumerate(headers):
+            header_clean = header.strip()
+            header_lower = header_clean.lower()
+            
+            for program_name, exact_patterns in program_exact_matches.items():
+                # Skip if already detected
+                if program_name in detected_programs:
+                    continue
+                    
+                # Check for exact matches - the header must contain the full program name
+                for pattern in exact_patterns:
+                    pattern_lower = pattern.lower()
+                    # Must be exact match or the header must start/end with the pattern
+                    # This prevents matching "Total Soccer Academy Silver" with "SILVER SNEAKERS"
+                    if (pattern_lower == header_lower or
+                        header_lower == pattern_lower or
+                        header_lower.startswith(pattern_lower + " -") or
+                        header_lower.startswith(pattern_lower + " ") or
+                        header_lower.endswith(" - " + pattern_lower) or
+                        header_lower.endswith(" " + pattern_lower)):
+                        # Additional check: make sure it's not a false match
+                        # For "silver sneakers", reject if header contains "soccer" or "academy"
+                        if "silver sneakers" in pattern_lower:
+                            if "soccer" in header_lower or "academy" in header_lower:
+                                continue
+                        detected_programs[program_name] = idx
+                        break
+        
+        return detected_programs
+    
     def process_csv_file(self, csv_file_path: str) -> str:
         """Process the CSV file and return formatted output."""
         all_clubs = {}
         club_data_by_name = defaultdict(list)
+        availability_programs = {}  # Will be set after reading header
         
         try:
             with open(csv_file_path, 'r', encoding='utf-8') as file:
                 csv_reader = csv.reader(file)
-                headers = next(csv_reader)  # Skip header row
+                headers = next(csv_reader)  # Read header row
+                
+                # Detect which availability columns exist in the CSV
+                availability_programs = self.detect_availability_columns(headers)
                 
                 for row in csv_reader:
                     if len(row) < 15:  # Ensure minimum required columns
@@ -189,8 +247,8 @@ class InShapePricingFormatter:
                     "Lifestyle Network Plus": lifestyle_plus
                 }
             
-            # Get program availability from all rows for this club
-            program_availability = self.get_program_availability(rows)
+            # Get program availability from all rows for this club (only for programs that exist in CSV)
+            program_availability = self.get_program_availability(rows, availability_programs)
             
             # Output pricing details in the specified order
             for fee_type in self.fee_types:
@@ -221,14 +279,21 @@ class InShapePricingFormatter:
             
             output_lines.append("")
             
-            # Add program availability
-            availability_parts = []
-            for program in ["SILVER SNEAKERS", "ASH", "OPTUM RENEW", "Peer Fit"]:
-                status = program_availability.get(program, "not available")
-                availability_parts.append(f"{program}: {status}")
+            # Add program availability (only if programs exist in CSV)
+            if availability_programs:
+                availability_parts = []
+                # Order: SILVER SNEAKERS, ASH - Standard, ASH - Premium, Optum - Classic Core, Optum - Premium Elite, OPTUM RENEW, Peer Fit
+                # Only include programs that were detected in the CSV
+                program_order = ["SILVER SNEAKERS", "ASH - Standard", "ASH - Premium", "Optum - Classic Core", "Optum - Premium Elite", "OPTUM RENEW", "Peer Fit"]
+                for program in program_order:
+                    if program in availability_programs:
+                        status = program_availability.get(program, "not available")
+                        availability_parts.append(f"{program}: {status}")
+                
+                if availability_parts:
+                    output_lines.append("Availability:")
+                    output_lines.append(" | ".join(availability_parts))
             
-            output_lines.append("Availability:")
-            output_lines.append(" | ".join(availability_parts))
             output_lines.append("=" * 80)
             output_lines.append("")
         
@@ -249,15 +314,16 @@ def main():
     formatter = InShapePricingFormatter()
     
     # Process the CSV file
-    csv_file = "11102025 Pricing Update.csv"
+    csv_file = "ISS Pricing 01292026.csv"
     formatted_output = formatter.process_csv_file(csv_file)
     
     if formatted_output.startswith("Error"):
         print(formatted_output)
         sys.exit(1)
     
-    # Save to output file
-    output_file = "inshape_pricing_formatted.txt"
+    # Save to output file with date in filename
+    current_date = datetime.now().strftime('%d-%m-%y')
+    output_file = f"inshape_pricing_formatted_{current_date}.txt"
     formatter.save_output(formatted_output, output_file)
     
     # Also print first few clubs as preview
